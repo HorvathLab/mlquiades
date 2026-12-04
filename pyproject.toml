@@ -18,6 +18,7 @@ dependencies = [
     "scipy>=1.13.1",
     "seaborn>=0.13.2",
     "sh>=2.2.2",
+    "tensorboard>=2.18.0",
     "tensorflow>=2.18.1",
     "torch==2.0.1",
     "zenodo-get>=1.6.1",

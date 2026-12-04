@@ -4,9 +4,11 @@ import markdown
 import numpy as np
 import pandas as pd
 import seaborn as sns
+from scipy import stats
 from pathlib import Path
 import seaborn.objects as so
 import matplotlib.pyplot as plt
+from sklearn import metrics as skm
 import matplotlib.patches as mpatches
 from sklearn.metrics import ConfusionMatrixDisplay
 
@@ -20,6 +22,15 @@ DPI = 100
 MODEL_NAMES = {'nn_hb': 'nn', 'ridge_classification': 'ridge',
                'svm': 'svm2', 'svm_l1': 'svm1'}
 
+REG_COLUMNS = ['model', 'tissue', 'spearman', 'rmse', 'n']
+REG_LABELS = {'rmse': 'RMSE', 'mae': 'MAE', 'pearson': 'Pearson r',
+              'spearman': 'Spearman ρ'}
+
+CLS_COLUMNS = ['model', 'tissue', 'acc', 'rocauc', 'f1', 'n_0', 'n_1']
+PLOT_METRICS = {'classification': ['acc', 'f1'], 'regression': ['spearman', 'rmse']}
+
+MODEL_NAMES = {'nn_hb': 'nn', 'ridge_classification': 'ridge', 'ridge_regression': 'ridge',
+               'svm': 'svm2', 'svm_l1': 'svm1', 'lasso': 'lasso'}
 def tissue_order(tissues):
     '''
     Fixed tissue order used by every plot: all_tissues first, then alphabetical.
@@ -184,13 +195,61 @@ def plot_combined_rocauc(
     else:
         df__.to_csv(output_dir + '/evaluation_df_rocauc.csv', index=False)
 
+
+def plot_combined_f1(
+        evaluation_df, feature_selection, output_dir, breast=False, tissues=None):
+    '''
+    Creates barplot of F1scores across all models. Tissues where ROC AUC
+    is undefined (only one class in the testing dataset) are left blank. Saves
+    as png.
+    '''
+    evaluation_df = evaluation_df.copy()
+    evaluation_df.columns = ['model', 'tissue', 'acc', 'rocauc', 'f1', 'n_0', 'n_1']
+    if breast==True:
+        evaluation_df = evaluation_df[evaluation_df['tissue']=='breast']
+    evaluation_df['model'] = evaluation_df['model'].replace(MODEL_NAMES)
+    evaluation_df['f1'] = pd.to_numeric(evaluation_df['f1'], errors='coerce')
+    if tissues is None:
+        tissues = tissue_order(evaluation_df['tissue'])
+    model_names = sorted(evaluation_df['model'].unique())
+    offsets, w = _bar_offsets(len(model_names))
+    colors = sns.color_palette()
+
+    fig, (ax,) = _tissue_figure(len(tissues))
+    for k, model in enumerate(model_names):
+        d = evaluation_df[evaluation_df['model'] == model]
+        vals = d.set_index('tissue')['f1'].reindex(tissues).to_numpy(dtype=float)
+        ax.bar(np.arange(len(tissues)) + offsets[k], vals, w, color=colors[k],
+               label=model)   # NaN bars are simply not drawn
+    ax.axhline(0.5, color='black', linestyle='dotted', linewidth=1)
+    ax.set_ylim(0, 1)
+    ax.set_ylabel('f1')
+    ax.legend(loc='upper left', bbox_to_anchor=(1.0, 1.0))
+    _tissue_ticklabels(ax, tissues)
+
+    if breast:
+        fig.savefig(output_dir + '/plt_f1_breast_' + feature_selection + '.png', dpi=DPI)
+    else:
+        fig.savefig(output_dir + '/plt_f1_all_' + feature_selection + '.png', dpi=DPI)
+    plt.close(fig)
+
+    df__ = (evaluation_df.dropna(subset=['f1'])
+            .drop(columns=['acc', 'n_0', 'n_1'])
+            .melt(id_vars=['model', 'tissue']))
+    df__ = df__[['model', 'variable', 'value', 'tissue']]
+    if breast:
+        df__.to_csv(output_dir + '/evaluation_df_breast_f1.csv', index=False)
+    else:
+        df__.to_csv(output_dir + '/evaluation_df_f1.csv', index=False)
+
+
 def plot_combined_acc(
         evaluation_df, feature_selection, output_dir, breast=False, tissues=None):
     '''
     Creates barplot of acc scores across all models. Saves as png.
     '''
     evaluation_df = evaluation_df.copy()
-    evaluation_df.columns = ['model', 'tissue', 'acc', 'rocauc', 'n_0', 'n_1']
+    evaluation_df.columns = ['model', 'tissue', 'acc', 'rocauc', 'f1', 'n_0', 'n_1']
     if breast==True:
         evaluation_df = evaluation_df[evaluation_df['tissue']=='breast']
     evaluation_df['model'] = evaluation_df['model'].replace(MODEL_NAMES)
@@ -272,9 +331,12 @@ def plot_confusion_matrix(
             (y_pred>=.5).astype(int), display_labels=[0,1])
         plt.savefig(output_dir + '/confusion/plt_confusion_' + model_name + '.png')
         plt.close()
+METRIC_TITLES = {'acc': 'Accuracy', 'rocauc': 'ROCAUC', 'rmse': 'RMSE',
+                 'mae': 'MAE', 'pearson': 'Pearson r', 'spearman': 'Spearman ρ'}
+PNG_NAMES = {'acc': 'accuracy'}   # plot_combined_acc saves plt_accuracy_*.png
 
-def stitch_pngs(
-        output_dir, data_type):
+
+def stitch_pngs(output_dir, data_type, metrics=('acc', 'rocauc')):
     '''
     Puts resulting pngs from all feature selection methods into md and html reports.
     Images are shown at their natural size (no scaling) so tissue columns line up.
@@ -284,85 +346,81 @@ def stitch_pngs(
     report_str.append('![data split](data_split.png)')
 
     feature_selections = ['cdk4_6_genes', 'cdk4_6_cancer', 'pearson']
-    for feature_select in feature_selections:
-        png = feature_select + '_' + data_type + '/plt_accuracy_all_' + feature_select + '.png'
-        if not os.path.isfile(os.path.join(output_dir, png)):
-            continue
-        report_str.extend(['', '## Evaluation - Accuracy (' + feature_select \
-                        + ')', ''])
-        report_str.append('![acc all](' + png + ')')
-    for feature_select in feature_selections:
-        png = feature_select + '_' + data_type + '/plt_rocauc_all_' + feature_select + '.png'
-        if not os.path.isfile(os.path.join(output_dir, png)):
-            continue
-        report_str.extend(['', '## Evaluation - ROCAUC (' + feature_select \
-                        + ')', '### (for tissues that contain both classes in the testing dataset)', ''])
-        report_str.append('![rocauc all](' + png + ')')
+    for metric in metrics:
+        png_metric = PNG_NAMES.get(metric, metric)
+        for feature_select in feature_selections:
+            png = f'{feature_select}_{data_type}/plt_{png_metric}_all_{feature_select}.png'
+            if not os.path.isfile(os.path.join(output_dir, png)):
+                continue
+            report_str.extend(['', f'## Evaluation - {METRIC_TITLES.get(metric, metric)} '
+                                   f'({feature_select})', ''])
+            if metric == 'rocauc':
+                report_str.extend(['### (for tissues that contain both classes in the testing dataset)', ''])
+            report_str.append(f'![{metric} all]({png})')
 
-    with open(output_dir + '/report_' + data_type + '.md', 'w') as f:
-        for item in report_str:
-            f.write(item)
-            f.write('\n')
-    with open(output_dir + '/report_' + data_type + '.md', 'r') as f:
-        md = f.read()
+    md = '\n'.join(report_str) + '\n'
+    with open(f'{output_dir}/report_{data_type}.md', 'w') as f:
+        f.write(md)
     html = markdown.markdown(md)
     # keep images at natural size so every plot uses the same pixel scale
     html = ('<html><head><style>img { max-width: none; display: block; }'
             '</style></head><body>' + html + '</body></html>')
-    with open(output_dir + '/report_' + data_type + '.html', 'w') as f:
+    with open(f'{output_dir}/report_{data_type}.html', 'w') as f:
         f.write(html)
 
-def comparison_plt(
-        output_dir):
+
+def comparison_plt(output_dir, metrics=('acc', 'rocauc')):
     '''
-    Make comparison plot for accuracy across all models.
+    Make breast-only comparison plots for each metric across all models and
+    feature selection methods.
     '''
-    
-    df_all = pd.DataFrame(columns=['model','tissue','acc','rocauc','n_correctly_predicted_sensitive_cell_lines','n_correctly_predicted_resistant_cell_lines'])
-    dirs = os.listdir(output_dir)
-    dirs = [x for x in dirs if '.' not in x]
+    dfs = []
+    for d in sorted(os.listdir(output_dir)):
+        path = os.path.join(output_dir, d, 'evaluation_df.csv')
+        if '.' in d or not os.path.isfile(path):
+            continue
+        df = pd.read_csv(path)
+        df = df[df['tissue'] == 'breast'].copy()
+        df['fts'] = d.replace('cdk4_6_cancer', 'cdk46cancer').replace('cdk4_6_gene', 'cdk46gene')
+        dfs.append(df)
+    if not dfs:
+        return
+    df_all = pd.concat(dfs, ignore_index=True)
+    df_all['features0'] = df_all['fts'].str.split('_').str[0]
+    df_all['features'] = df_all['fts'].str.split('_', n=1).str[1]
 
-    for dir in dirs:
-        df = pd.read_csv(output_dir + '/' + dir + '/evaluation_df.csv')
-        df = df[df['tissue']=='breast']
-        df['features'] = dir
-        df_all = pd.concat([df_all, df])
-
-    df_all['fts'] = [x.replace('cdk4_6_cancer', 'cdk46cancer').replace('cdk4_6_gene', 'cdk46gene') for x in df_all['features'].tolist()]
-    df_all['features0'] = [x.split('_')[0] for x in df_all['fts'].tolist()]
-    df_all['features'] = [x.split('_',1)[1] for x in df_all['fts'].tolist()]
-    dirs.sort()
-
-    for metric in ['acc', 'rocauc']:
+    for metric in metrics:
+        if metric not in df_all.columns:
+            continue
+        title = METRIC_TITLES.get(metric, metric.upper())
         fig = plt.figure(figsize=(8, 5))
-
         (
-            so.Plot(df_all.reset_index(drop=True), 'features0', metric, color='features', marker='model')
+            so.Plot(df_all, 'features0', metric, color='features', marker='model')
             .add(so.Dots(pointsize=10), so.Jitter(.9))
-            .label(title='Model ' + metric.upper() + ' Comparison', x='Feature Selection Method', y=metric.upper())
+            .label(title=f'Model {title} Comparison', x='Feature Selection Method', y=title)
             .on(fig)
             .plot()
         )
+        if fig.legends:
+            legend = fig.legends[0]
+            legend.set_loc('center left')
+            legend.set_bbox_to_anchor((1.0, 0.5), transform=fig.transFigure)
+        fig.savefig(f'{output_dir}/comparison_{metric}.png', bbox_inches='tight', dpi=300)
+        plt.close(fig)
 
-        legend = fig.legends[0]
-        legend.set_loc("center left")
-        legend.set_bbox_to_anchor((1.0, 0.5), transform=fig.transFigure)
 
-        fig.savefig(output_dir + '/comparison_' + metric + '.png', bbox_inches="tight", dpi=300)
-        
-def stitch_pngs_breast_only(output_dir, img_width=700):
+def stitch_pngs_breast_only(output_dir, img_width=700, metrics=('acc', 'rocauc')):
     '''
     Puts the breast-only pngs into md and html reports.
     In the html, every image is shown at the same width (img_width px).
     '''
     report_str = ['# Report - Breast Only', '', '## Data Distribution', '']
     report_str.append('![data split](data_split_breast.png)')
-
-    report_str.extend(['', '## Evaluation - Accuracy', ''])
-    report_str.append('![acc all](comparison_acc.png)')
-
-    report_str.extend(['', '## Evaluation - ROCAUC', ''])
-    report_str.append('![rocauc all](comparison_rocauc.png)')
+    for metric in metrics:
+        if not os.path.isfile(f'{output_dir}/comparison_{metric}.png'):
+            continue
+        report_str.extend(['', f'## Evaluation - {METRIC_TITLES.get(metric, metric)}', ''])
+        report_str.append(f'![{metric}](comparison_{metric}.png)')
 
     md = '\n'.join(report_str) + '\n'
     with open(output_dir + '/report_breast.md', 'w') as f:
@@ -374,3 +432,113 @@ def stitch_pngs_breast_only(output_dir, img_width=700):
             '</style></head><body>' + html + '</body></html>')
     with open(output_dir + '/report_breast.html', 'w') as f:
         f.write(html)
+
+def regression_metrics(y_true, y_pred):
+    '''Metrics for one tissue (or all tissues). Correlations need >= 3 samples.'''
+    y_true, y_pred = np.ravel(y_true).astype(float), np.ravel(y_pred).astype(float)
+    n = len(y_true)
+    enough = n >= 3 and np.std(y_true) > 0 and np.std(y_pred) > 0
+    return {
+        'rmse': np.sqrt(skm.mean_squared_error(y_true, y_pred)),
+        'mae': skm.mean_absolute_error(y_true, y_pred),
+        'pearson': stats.pearsonr(y_true, y_pred)[0] if enough else np.nan,
+        'spearman': stats.spearmanr(y_true, y_pred)[0] if enough else np.nan,
+        'n': n}
+
+
+def plot_combined_regression(
+        evaluation_df, feature_selection, output_dir, metric='spearman',
+        breast=False, tissues=None):
+    '''
+    Barplot of one regression metric per tissue across all models, in the same
+    layout as plot_combined_rocauc. Undefined values (too few samples) are blank.
+    '''
+    evaluation_df = evaluation_df.copy()
+    evaluation_df.columns = REG_COLUMNS
+    if breast:
+        evaluation_df = evaluation_df[evaluation_df['tissue'] == 'breast']
+    evaluation_df['model'] = evaluation_df['model'].replace(MODEL_NAMES)
+    evaluation_df[metric] = pd.to_numeric(evaluation_df[metric], errors='coerce')
+    if tissues is None:
+        tissues = tissue_order(evaluation_df['tissue'])
+    model_names = sorted(evaluation_df['model'].unique())
+    offsets, w = _bar_offsets(len(model_names))
+    colors = sns.color_palette()
+
+    fig, (ax,) = _tissue_figure(len(tissues))
+    for k, model in enumerate(model_names):
+        d = evaluation_df[evaluation_df['model'] == model]
+        vals = d.set_index('tissue')[metric].reindex(tissues).to_numpy(dtype=float)
+        ax.bar(np.arange(len(tissues)) + offsets[k], vals, w, color=colors[k], label=model)
+
+    if metric in ('r2', 'pearson', 'spearman'):
+        ax.axhline(0, color='black', linewidth=1)
+        lo = np.nanmin(evaluation_df[metric].to_numpy(dtype=float), initial=0)
+        ax.set_ylim(min(-0.2, lo * 1.1), 1)   # R² can go well below 0
+    else:
+        ax.set_ylim(0, None)
+    ax.set_ylabel(REG_LABELS[metric])
+    ax.legend(loc='upper left', bbox_to_anchor=(1.0, 1.0))
+    _tissue_ticklabels(ax, tissues)
+
+    tag = 'breast' if breast else 'all'
+    fig.savefig(f'{output_dir}/plt_{metric}_{tag}_{feature_selection}.png', dpi=DPI)
+    plt.close(fig)
+
+    evaluation_df.to_csv(f'{output_dir}/evaluation_df_{tag}_regression.csv', index=False)
+
+
+def plot_pred_vs_true(y_true, preds, tissue, output_dir, feature_selection):
+    '''
+    Predicted vs true scatter, one panel per model, colored by tissue.
+    preds: dict {model_name: y_pred}. Replaces the confusion matrix for regression.
+    '''
+    y_true = np.ravel(np.asarray(y_true, dtype=float))
+    tissue = np.asarray(tissue)
+    names = sorted(preds)
+    fig, axes = plt.subplots(1, len(names), figsize=(3.2 * len(names), 3.4),
+                             sharex=True, sharey=True, squeeze=False)
+    lims = [np.nanmin(y_true), np.nanmax(y_true)]
+    palette = dict(zip(sorted(set(tissue)), sns.color_palette('tab20', len(set(tissue)))))
+
+    for ax, name in zip(axes[0], names):
+        y_pred = np.ravel(np.asarray(preds[name], dtype=float))
+        for t, c in palette.items():
+            m = tissue == t
+            ax.scatter(y_true[m], y_pred[m], s=12, color=c, label=t, alpha=0.8)
+        ax.plot(lims, lims, color='black', linestyle='dotted', linewidth=1)
+        r = regression_metrics(y_true, y_pred)
+        ax.set_title(f"{MODEL_NAMES.get(name, name)}\nρ={r['spearman']:.2f}  RMSE={r['rmse']:.2f}",
+                     fontsize=9)
+        ax.set_xlabel('true')
+    axes[0][0].set_ylabel('predicted')
+    axes[0][-1].legend(loc='upper left', bbox_to_anchor=(1.0, 1.0), fontsize=7)
+    fig.tight_layout()
+    fig.savefig(f'{output_dir}/plt_pred_vs_true_{feature_selection}.png', dpi=DPI,
+                bbox_inches='tight')
+    plt.close(fig)
+
+
+def plot_label_distribution(metadata, y, output_dir, tissues=None):
+    '''
+    Regression replacement for plot_split: distribution of the continuous label
+    per tissue, split by train/val/test, with sample counts.
+    '''
+    df = metadata[['tissue', 'train_val_test']].copy()
+    df['label'] = np.ravel(np.asarray(y, dtype=float))
+    if tissues is None:
+        tissues = tissue_order(df['tissue'])[1:]   # no 'all_tissues' row in metadata
+    fig, ax = plt.subplots(figsize=(LEFT_IN + len(tissues) * GROUP_IN + RIGHT_IN, 4.5))
+    sns.boxplot(data=df, x='tissue', y='label', hue='train_val_test', order=tissues,
+                hue_order=['train', 'val', 'test'], palette='icefire', fliersize=2, ax=ax)
+    counts = df.groupby(['tissue', 'train_val_test']).size().unstack(fill_value=0)
+    ax.set_xticks(range(len(tissues)))
+    ax.set_xticklabels(
+        [f"{t}\n({'/'.join(str(counts.loc[t].get(s, 0)) for s in ['train', 'val', 'test'])})"
+         if t in counts.index else t for t in tissues],
+        rotation=45, ha='right', rotation_mode='anchor', fontsize=8)
+    ax.set_xlabel('tissue (n train/val/test)')
+    ax.legend(loc='upper left', bbox_to_anchor=(1.0, 1.0))
+    fig.tight_layout()
+    fig.savefig(output_dir + '/data_split.png', dpi=DPI, bbox_inches='tight')
+    plt.close(fig)

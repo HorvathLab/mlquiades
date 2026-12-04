@@ -61,7 +61,7 @@ def cdk4_6_cancer_genes(
     return df
 
 def split_data(
-        output_dir, df):
+        output_dir, df, task='classification'):
     '''
     Splits data into training, validation and testing datasets. [Splitting
     intentionally includes data from both classes (-1 and 1). Since there is
@@ -190,17 +190,24 @@ def split_data(
             y_test_sensitive, y_test_resistant,
             y_test_sensitive_b, y_test_resistant_b,
             y_test_leftover])
+    if task == 'regression':
+        # split was done on the binary class; the model targets are the continuous values
+        y_train_, y_val_, y_test = (
+            d[['target']].rename(columns={'target': 'label'}) for d in (X_train_, X_val_, X_test))
 
-    metadata_train = X_train_[['label', 'cell line', 'tissue']]
-    metadata_val = X_val_[['label', 'cell line', 'tissue']]
-    metadata_test = X_test[['label', 'cell line', 'tissue']]
+    metadata_train = X_train_[['label', 'cell line', 'tissue']].copy()
+    metadata_val = X_val_[['label', 'cell line', 'tissue']].copy()
+    metadata_test = X_test[['label', 'cell line', 'tissue']].copy()
     metadata_train['train_val_test'] = 'train'
     metadata_val['train_val_test'] = 'val'
     metadata_test['train_val_test'] = 'test'
     pearson_train = X_train_['for_pearson_calculation']
-    X_train_ = X_train_.drop(columns=['label', 'cell line', 'tissue', 'for_pearson_calculation', 'her_neg_hr_pos'])
-    X_val_ = X_val_.drop(columns=['label', 'cell line', 'tissue', 'for_pearson_calculation', 'her_neg_hr_pos'])
-    X_test = X_test.drop(columns=['label', 'cell line', 'tissue', 'for_pearson_calculation', 'her_neg_hr_pos'])
+
+    drop_cols = ['label', 'cell line', 'tissue', 'for_pearson_calculation',
+                 'her_neg_hr_pos', 'target']
+    X_train_ = X_train_.drop(columns=drop_cols, errors='ignore')
+    X_val_ = X_val_.drop(columns=drop_cols, errors='ignore')
+    X_test = X_test.drop(columns=drop_cols, errors='ignore')
     
     metadata = pd.concat([metadata_train, metadata_val, metadata_test])
     grouped = []

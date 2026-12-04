@@ -124,6 +124,13 @@ def params():
         dest='hyperband_iterations',
         default=1,
         help='number of full hyperband iterations for nn w/ hyperband (optional)')
+    parser.add_argument(
+        '--t',
+        type=str,
+        action='store',
+        dest='task',
+        default='classification',
+        help='options: regression or classification')
 
     return parser
 
@@ -146,6 +153,7 @@ def main():
     learning_rate_max = args.learning_rate_max
     confusion = args.confusion
     max_layers = args.max_layers
+    task = args.task
     hyperband_iterations = args.hyperband_iterations
     cdk4_6_filename = 'cdk4_6_genes.txt'
     cancer_genes_filename = 'cancer_genes.tsv'
@@ -173,16 +181,21 @@ def main():
     encoder = OneHotEncoder(sparse_output=False).set_output(transform='pandas')
     encoded_cols = encoder.fit_transform(df[['tissue']])
     df = pd.concat([df, encoded_cols], axis=1)
-    df['for_pearson_calculation'] = df['ic50']
+    df['ic50'] = [np.log(x) for x in df['ic50']] # needs to be relabeled as lnIC50
+    df['for_pearson_calculation'] = df['ic50'] # may need to switch to log10(ic50)
+    if task == 'regression':
+        df['target'] = df['ic50']              # may need to switch to log10(ic50)
+        df = df.dropna(subset=['target'])
     df = df.dropna(subset=['label']).drop(columns=['ic50', 'auc', 'max_conc'])
-    
+
     print('....... Splitting and scaling data ...........')
     X_train_split, y_train, X_val_split, y_val_, X_test_split, y_test, pearson_train, metadata = split_data(
-        output_dir=output_dir, df=df)
+        output_dir=output_dir, df=df, task=task)
     
-    datatypes_searchsymbols = [(['snv'], ['snv', 'tissue_']), (['gex'], ['ensg']), (['iso'], ['enst']),
-                               (['gex_snv'], ['ensg', 'snv', 'tissue_']), (['gex_iso'], ['ensg', 'enst']), (['iso_snv'], ['enst', 'snv', 'tissue_']),
-                               (['gex_iso_snv'], ['ensg', 'enst', 'snv', 'tissue_'])]
+    datatypes_searchsymbols = [(['gex'], ['ensg']), (['snv'], ['snv', 'tissue_']), (['iso'], ['enst']),
+                               (['gex_snv'], ['ensg', 'snv', 'tissue_'])]
+    #, (['gex_iso'], ['ensg', 'enst']), (['iso_snv'], ['enst', 'snv', 'tissue_']),
+    #                            (['gex_iso_snv'], ['ensg', 'enst', 'snv', 'tissue_'])]
 
     for data_type, search_symbol in datatypes_searchsymbols:
         if 'snv' in data_type[0]:
@@ -206,19 +219,19 @@ def main():
             X_train_, X_val_, X_test = scale_and_transform(X_train_, X_val_, X_test)
             
             metadata_train = metadata[metadata['train_val_test']=='train']
-            metadata_test = metadata[metadata['train_val_test']=='test']
+            metadata_test = metadata[metadata['train_val_test']=='test'].copy()
             
             X_train_breast = X_train_[metadata_train['tissue']=='breast', :]
             X_train_ = X_train_[metadata_train['tissue']!='breast', :]
             y_train_breast = y_train[metadata_train['tissue']=='breast']
             y_train_not_breast = y_train[metadata_train['tissue']!='breast']
             
-            if ros:
-                X_train_breast, y_train_breast = ros_run(X_train_breast, y_train_breast)
+            if task=='classification':
+                if ros:
+                    X_train_breast, y_train_breast = ros_run(X_train_breast, y_train_breast)
             
             X_train_ = np.concatenate((X_train_, X_train_breast), axis=0)
             y_train_ = pd.DataFrame(np.concatenate((y_train_not_breast, y_train_breast), axis=None), columns=['label'])
-            metadata_test = metadata[metadata['train_val_test']=='test']
             
             print('....... Building and evaluating models .......')
             nn_hb,nn_ypred = neural_net_with_hyperband(
@@ -226,41 +239,53 @@ def main():
                 step_size_nodes, min_nodes, max_nodes, factor, executions_per_trial,
                 patience, min_delta, epochs, learning_rate_min, learning_rate_max, max_layers,
                 metadata, output_dir=output_dir_feature, hyperband_iterations=hyperband_iterations, 
-                plt_confusion=confusion)
+                plt_confusion=confusion, task=task)
             svmach,svm_ypred  = svm_model(X_train_, y_train_, X_test, y_test, output_dir=output_dir_feature,
-                            metadata=metadata, X_val=X_val_, y_val=y_val_)
+                            metadata=metadata, X_val=X_val_, y_val=y_val_, task=task)
             rf,rf_ypred = random_forest(
                 X_train_, y_train_, X_test, y_test, output_dir=output_dir_feature, metadata=metadata,
-                X_val=X_val_, y_val=y_val_, plt_confusion=confusion)
-            ridge,ridge_ypred = ridge_classifier(
+                X_val=X_val_, y_val=y_val_, plt_confusion=confusion, task=task)
+            ridge,ridge_ypred = ridge_model(
                 X_train_, y_train_, X_test, y_test, output_dir=output_dir_feature, metadata=metadata,
-                X_val=X_val_, y_val=y_val_, plt_confusion=confusion)
+                X_val=X_val_, y_val=y_val_, plt_confusion=confusion, task=task)
             svm_l1,svm_l1_ypred = l1_svm(
                 X_train_, y_train_, X_test, y_test, output_dir=output_dir_feature, metadata=metadata,
-                X_val=X_val_, y_val=y_val_, plt_confusion=confusion)
-
-            metadata_test['nn_ypred'] = nn_ypred
-            metadata_test['svm_ypred'] = svm_ypred
-            metadata_test['rf_ypred'] = rf_ypred
-            metadata_test['ridge_ypred'] = ridge_ypred
-            metadata_test['svm_l1_ypred'] = svm_l1_ypred
+                X_val=X_val_, y_val=y_val_, plt_confusion=confusion, task=task)
+            ypreds = {'nn_hb': nn_ypred, 'svm': svm_ypred, 'rf': rf_ypred,
+                      'ridge': ridge_ypred,
+                      ('svm_l1' if task == 'classification' else 'lasso'): svm_l1_ypred}
+            for name, yp in ypreds.items():
+                metadata_test[name + '_ypred'] = np.ravel(yp)
 
             evaluation_df = pd.concat([nn_hb, svmach, rf, ridge, svm_l1])
-            evaluation_df.columns = ['model', 'tissue', 'acc', 'rocauc', 'n_correctly_predicted_sensitive_cell_lines', \
-                'n_correctly_predicted_resistant_cell_lines']
-            evaluation_df['model'] = evaluation_df['model'].replace(
-                {'nn_hb': 'nn', 'ridge_classification': 'ridge', 'svm': 'svm2', 'svm_l1': 'svm1'})
+            tissues = tissue_order(metadata['tissue'])
+
+            if task == 'classification':
+                evaluation_df.columns = ['model', 'tissue', 'acc', 'rocauc', 'f1',
+                    'n_correctly_predicted_sensitive_cell_lines',
+                    'n_correctly_predicted_resistant_cell_lines']
+            else:
+                evaluation_df.columns = ['model', 'tissue', *REGRESSION_SCORES, 'n']
+            evaluation_df['model'] = evaluation_df['model'].replace(MODEL_NAMES)
             evaluation_df.to_csv(output_dir_feature + '/evaluation_df.csv', index=False)
             metadata_test.to_csv(output_dir_feature + '/metadata_test.csv', index=False)
-            
-            tissues = tissue_order(metadata['tissue'])
-            plot_combined_rocauc(evaluation_df, feature_select, output_dir_feature, tissues=tissues)
-            plot_combined_acc(evaluation_df, feature_select, output_dir_feature, tissues=tissues)
-        stitch_pngs(output_dir, data_type[0])
+
+            if task == 'classification':
+                # plot_combined_rocauc(evaluation_df, feature_select, output_dir_feature, tissues=tissues)
+                plot_combined_f1(evaluation_df, feature_select, output_dir_feature, tissues=tissues)
+                plot_combined_acc(evaluation_df, feature_select, output_dir_feature, tissues=tissues)
+            else:
+                REG_METRICS = ['spearman', 'rmse']
+                for m in REG_METRICS:
+                    plot_combined_regression(evaluation_df, feature_select, output_dir_feature,
+                                             metric=m, tissues=tissues)
+                plot_pred_vs_true(y_test, ypreds, metadata_test['tissue'],
+                                  output_dir_feature, feature_select)
+        stitch_pngs(output_dir, data_type[0], metrics=PLOT_METRICS[task])
 
     print('....... Generating evaluation reports ........')
-    comparison_plt(output_dir)
-    stitch_pngs_breast_only(output_dir)
+    comparison_plt(output_dir, metrics=PLOT_METRICS[task])
+    stitch_pngs_breast_only(output_dir, metrics=PLOT_METRICS[task])
     
     if os.path.isfile(data_dir + 'orchid.txt'):
         f = open(data_dir + 'orchid.txt', 'r')
