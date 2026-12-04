@@ -155,8 +155,8 @@ def main():
     max_layers = args.max_layers
     task = args.task
     hyperband_iterations = args.hyperband_iterations
-    cdk4_6_filename = 'cdk4_6_genes.txt'
-    cancer_genes_filename = 'cancer_genes.tsv'
+    drug_filename = 'palbociclib.txt'
+    cosmic_genes_filename = 'cosmic_genes.tsv'
 
     if not os.path.isdir(output_dir):
         os.mkdir(output_dir)
@@ -164,43 +164,50 @@ def main():
     print('....... Reading in data ......................')
     df = pd.read_csv(data_dir + 'gex_palbociclib.csv')
     df2 = pd.read_csv(data_dir + 'isoforms_palbociclib.csv')
-    df3 = pd.read_csv(data_dir + 'snv_var_counts_small_celllines.csv', sep='\t', usecols=range(10))
+    df3 = pd.read_csv(data_dir + 'snv_var_counts_small_celllines.csv', sep='\t')
+    df4 = pd.read_csv(data_dir + 'snv_ref_counts_small_celllines.csv', sep='\t')
     df3 = df3.rename(columns={'sample':'cell line'})
+    df4 = df4.rename(columns={'sample':'cell line'})
     df3.columns = [x.lower() for x in df3.columns]
-    df3.columns = [x if x=='cell line' else 'snv_' + str(x) for x in df3.columns]
+    df3.columns = [x if x=='cell line' else 'snv_var_' + str(x) for x in df3.columns]
+    df4.columns = [x.lower() for x in df4.columns]
+    df4.columns = [x if x=='cell line' else 'snv_ref_' + str(x) for x in df4.columns]
 
     srrs = pd.read_csv(data_dir + 'sraruntable.csv')
     srrs = srrs.rename(columns={'Run':'sample'})[['sample', 'cell_line']]
     srrs['cell_line'] = srrs['cell_line'].str.replace('-','')
-    
+        
     dict_srrs = dict(zip(srrs['sample'], srrs['cell_line']))
     df3['cell line'] = [dict_srrs[x] for x in df3['cell line']]
+    df4['cell line'] = [dict_srrs[x] for x in df4['cell line']]
 
     df = df.merge(df2, how='inner', on=['cell line', 'ic50', 'auc', 'max_conc', 'label', 'tissue', 'her_neg_hr_pos'])
     df = df.merge(df3, how='left', on=['cell line'])
+    df = df.merge(df4, how='left', on=['cell line'])
+    
     encoder = OneHotEncoder(sparse_output=False).set_output(transform='pandas')
     encoded_cols = encoder.fit_transform(df[['tissue']])
     df = pd.concat([df, encoded_cols], axis=1)
-    df['ic50'] = [np.log(x) for x in df['ic50']] # needs to be relabeled as lnIC50
-    df['for_pearson_calculation'] = df['ic50'] # may need to switch to log10(ic50)
-    if task == 'regression':
-        df['target'] = df['ic50']              # may need to switch to log10(ic50)
-        df = df.dropna(subset=['target'])
+    df['for_pearson_calculation'] = df['ic50']
     df = df.dropna(subset=['label']).drop(columns=['ic50', 'auc', 'max_conc'])
 
     print('....... Splitting and scaling data ...........')
-    X_train_split, y_train, X_val_split, y_val_, X_test_split, y_test, pearson_train, metadata = split_data(
-        output_dir=output_dir, df=df, task=task)
+    X_train_split, y_train, X_val_split, y_val_, X_test_split, y_test, pearson_train, metadata = split_data(output_dir=output_dir, df=df)
+    feature_selections = ['palbociclib', 'palbociclib_cancer',] #pearson']
+    datatypes_searchsymbols = [
+        (['gex'], ['ensg', 'tissue_']),
+        (['isoforms'], ['enst', 'tissue_']),
+        (['snv'], ['snv_var', 'tissue_']),
+        (['snv'], ['snv_ref', 'tissue_']),
+        (['snv'], ['snv_var', 'snv_ref', 'tissue_']),
+        (['gene_iso'], ['ensg', 'enst', 'tissue_']),
+        (['gene_iso_snv'], ['snv', 'ensg', 'enst', 'tissue_'])]
     
-    datatypes_searchsymbols = [(['gex'], ['ensg']), (['snv'], ['snv', 'tissue_']), (['iso'], ['enst']),
-                               (['gex_snv'], ['ensg', 'snv', 'tissue_']), (['gex_iso'], ['ensg', 'enst']), (['iso_snv'], ['enst', 'snv', 'tissue_']),
-                               (['gex_iso_snv'], ['ensg', 'enst', 'snv', 'tissue_'])]
-
     for data_type, search_symbol in datatypes_searchsymbols:
         if 'snv' in data_type[0]:
-            feature_selections = ['cdk4_6_genes', 'cdk4_6_cancer']
+            feature_selections = ['drug', 'drug_cosmic']
         else:
-            feature_selections = ['cdk4_6_genes', 'cdk4_6_cancer', 'pearson']
+            feature_selections = ['drug', 'drug_cancer', 'pearson']
         for feature_select in feature_selections:
             output_dir_feature = output_dir + '/' + feature_select + '_' + data_type[0]
             X_train_ = X_train_split.iloc[:, X_train_split.columns.str.contains('|'.join(search_symbol))]
@@ -214,7 +221,7 @@ def main():
             
             X_train_, X_val_, X_test = select_features(
                 data_dir, X_train_, X_val_, X_test, pearson_train, feature_select,
-                cdk4_6_genes_filename=cdk4_6_filename, cancer_genes_filename=cancer_genes_filename)
+                drug_genes_filename=drug_filename, cosmic_genes_filename=cosmic_genes_filename)
             X_train_, X_val_, X_test = scale_and_transform(X_train_, X_val_, X_test)
             
             metadata_train = metadata[metadata['train_val_test']=='train']
