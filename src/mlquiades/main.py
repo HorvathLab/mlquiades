@@ -204,10 +204,10 @@ def main():
         (['gene_iso_snv'], ['snv', 'ensg', 'enst', 'tissue_'])]
     
     for data_type, search_symbol in datatypes_searchsymbols:
-        if 'snv' in data_type[0]:
+        if data_type[0] in ('snv', 'snv_ref', 'snv_var'):
             feature_selections = ['drug', 'drug_cosmic']
         else:
-            feature_selections = ['drug', 'drug_cancer', 'pearson']
+            feature_selections = ['drug', 'drug_cosmic', 'pearson']
         for feature_select in feature_selections:
             output_dir_feature = output_dir + '/' + feature_select + '_' + data_type[0]
             X_train_ = X_train_split.iloc[:, X_train_split.columns.str.contains('|'.join(search_symbol))]
