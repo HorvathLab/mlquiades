@@ -172,7 +172,7 @@ def main():
     srrs = pd.read_csv(data_dir + 'sraruntable.csv')
     srrs = srrs.rename(columns={'Run':'sample'})[['sample', 'cell_line']]
     srrs['cell_line'] = srrs['cell_line'].str.replace('-','')
-        
+    
     dict_srrs = dict(zip(srrs['sample'], srrs['cell_line']))
     df3['cell line'] = [dict_srrs[x] for x in df3['cell line']]
 
@@ -193,9 +193,8 @@ def main():
         output_dir=output_dir, df=df, task=task)
     
     datatypes_searchsymbols = [(['gex'], ['ensg']), (['snv'], ['snv', 'tissue_']), (['iso'], ['enst']),
-                               (['gex_snv'], ['ensg', 'snv', 'tissue_'])]
-    #, (['gex_iso'], ['ensg', 'enst']), (['iso_snv'], ['enst', 'snv', 'tissue_']),
-    #                            (['gex_iso_snv'], ['ensg', 'enst', 'snv', 'tissue_'])]
+                               (['gex_snv'], ['ensg', 'snv', 'tissue_']), (['gex_iso'], ['ensg', 'enst']), (['iso_snv'], ['enst', 'snv', 'tissue_']),
+                               (['gex_iso_snv'], ['ensg', 'enst', 'snv', 'tissue_'])]
 
     for data_type, search_symbol in datatypes_searchsymbols:
         if 'snv' in data_type[0]:
