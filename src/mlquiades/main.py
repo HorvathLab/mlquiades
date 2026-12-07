@@ -1,7 +1,10 @@
 import os
 os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "2")
+import gc
 import sys
+import gzip
 import argparse
+import keras
 from utils import *
 from sklearn.preprocessing import OneHotEncoder
 
@@ -134,6 +137,73 @@ def params():
 
     return parser
 
+def read_wide_table(path, sep='\t', dtype=np.float32, empty='0'):
+    '''
+    Reads a very wide table (one row per sample, up to millions of numeric
+    columns) line by line into one float32 block. pd.read_csv needs hundreds
+    of GB for the ~1.4M-column SNV ref-count table; this needs ~4 GB.
+    Non-numeric columns (e.g. 'sample', 'cell line') are kept as strings.
+    Empty cells are filled with `empty`. ASSUMPTION: an empty SNV cell means no
+    reads at that site, so 0; SVM, RF and ridge cannot take NaN. Pass
+    empty='nan' to keep them missing instead.
+    '''
+    opener = gzip.open if str(path).endswith('.gz') else open
+
+    def is_text(v):
+        if v == '':
+            return False
+        try:
+            float(v)
+            return False
+        except ValueError:
+            return True
+
+    with opener(path, 'rt') as f:  # first pass: count rows, find text columns
+        header = f.readline().rstrip('\r\n').split(sep)
+        first = f.readline().rstrip('\r\n').split(sep)
+        n_rows = 1 + sum(1 for line in f if line.strip())
+    text_idx = [i for i, v in enumerate(first) if is_text(v)]
+    text_set = set(text_idx)
+    num_idx = np.array([i for i in range(len(header)) if i not in text_set])
+
+    values = np.empty((n_rows, len(num_idx)), dtype=dtype)
+    text_rows = []
+    with opener(path, 'rt') as f:  # second pass: fill the preallocated block
+        f.readline()
+        r = 0
+        for line in f:
+            if not line.strip():
+                continue
+            parts = np.array(line.rstrip('\r\n').split(sep), dtype=object)
+            text_rows.append(parts[text_idx].tolist())
+            vals = parts[num_idx]
+            vals[vals == ''] = empty
+            values[r] = vals.astype(dtype)
+            r += 1
+
+    df = pd.DataFrame(values, columns=[header[i] for i in num_idx], copy=False)
+    for j, i in enumerate(text_idx):  # put text columns back in their original positions
+        df.insert(i, header[i], [row[j] for row in text_rows])
+    return df
+
+def prep_snv(df, kind, dict_srrs):
+    '''
+    Maps SRR run IDs to cell line names and renames the SNV columns to
+    <gene>_snv_<kind>_<chr>_<pos>_<ref>_<alt>. Putting the gene first lets the
+    drug/COSMIC gene filters (which match on the text before the first '_')
+    find SNV features; 'snv_var'/'snv_ref' are still in every name, so the
+    search symbols below keep working.
+    '''
+    # the files carry their own 'cell line' column; drop it so renaming
+    # 'sample' does not create a duplicate column
+    df = df.drop(columns=['cell line'], errors='ignore')
+    df = df.rename(columns={'sample': 'cell line'})
+    df['cell line'] = [dict_srrs[x] for x in df['cell line']]
+    df.columns = [c if c == 'cell line' else
+                  c.lower().split('_', 1)[0] + f'_snv_{kind}_' + c.lower().split('_', 1)[1]
+                  for c in df.columns]
+    return df
+
 def main():
     parser = params()
     args = parser.parse_args()
@@ -164,27 +234,26 @@ def main():
     print('....... Reading in data ......................')
     df = pd.read_csv(data_dir + 'gex_palbociclib.csv')
     df2 = pd.read_csv(data_dir + 'isoforms_palbociclib.csv')
-    df3 = pd.read_csv(data_dir + 'snv_var_counts_small_celllines.csv', sep='\t')
-    df4 = pd.read_csv(data_dir + 'snv_ref_counts_small_celllines.csv', sep='\t')
-    df3 = df3.rename(columns={'sample':'cell line'})
-    df4 = df4.rename(columns={'sample':'cell line'})
-    df3.columns = [x.lower() for x in df3.columns]
-    df3.columns = [x if x=='cell line' else 'snv_var_' + str(x) for x in df3.columns]
-    df4.columns = [x.lower() for x in df4.columns]
-    df4.columns = [x if x=='cell line' else 'snv_ref_' + str(x) for x in df4.columns]
-
     srrs = pd.read_csv(data_dir + 'sraruntable.csv')
     srrs = srrs.rename(columns={'Run':'sample'})[['sample', 'cell_line']]
     srrs['cell_line'] = srrs['cell_line'].str.replace('-','')
-        
     dict_srrs = dict(zip(srrs['sample'], srrs['cell_line']))
-    df3['cell line'] = [dict_srrs[x] for x in df3['cell line']]
-    df4['cell line'] = [dict_srrs[x] for x in df4['cell line']]
+
+    # the SNV tables are ~19k and ~1.4M columns wide; pd.read_csv runs out of memory
+    df3 = prep_snv(read_wide_table(data_dir + 'snv_var_counts_small_celllines.csv'), 'var', dict_srrs)
+    df4 = prep_snv(read_wide_table(data_dir + 'snv_ref_counts_small_celllines.csv'), 'ref', dict_srrs)
 
     df = df.merge(df2, how='inner', on=['cell line', 'ic50', 'auc', 'max_conc', 'label', 'tissue', 'her_neg_hr_pos'])
-    df = df.merge(df3, how='left', on=['cell line'])
-    df = df.merge(df4, how='left', on=['cell line'])
-    
+    df = df.reset_index(drop=True)
+    # same as a left merge on 'cell line' (cell lines are unique in the SNV
+    # tables), but one reindex instead of pandas copying 1.4M columns.
+    # Cell lines with no SNV data get 0, matching the empty-cell fill.
+    df3 = df3.set_index('cell line').reindex(df['cell line'], fill_value=0).reset_index(drop=True)
+    df4 = df4.set_index('cell line').reindex(df['cell line'], fill_value=0).reset_index(drop=True)
+    df = pd.concat([df, df3, df4], axis=1)
+    del df2, df3, df4
+    gc.collect()
+
     encoder = OneHotEncoder(sparse_output=False).set_output(transform='pandas')
     encoded_cols = encoder.fit_transform(df[['tissue']])
     df = pd.concat([df, encoded_cols], axis=1)
@@ -193,7 +262,6 @@ def main():
 
     print('....... Splitting and scaling data ...........')
     X_train_split, y_train, X_val_split, y_val_, X_test_split, y_test, pearson_train, metadata = split_data(output_dir=output_dir, df=df)
-    feature_selections = ['palbociclib', 'palbociclib_cancer',] #pearson']
     datatypes_searchsymbols = [
         (['gex'], ['ensg', 'tissue_']),
         (['isoforms'], ['enst', 'tissue_']),
@@ -214,10 +282,9 @@ def main():
             X_val_ = X_val_split.iloc[:, X_val_split.columns.str.contains('|'.join(search_symbol))]
             X_test = X_test_split.iloc[:, X_test_split.columns.str.contains('|'.join(search_symbol))]
 
-            if not os.path.isdir(output_dir_feature):
-                os.mkdir(output_dir_feature)
+            os.makedirs(output_dir_feature, exist_ok=True)
             if confusion:
-                os.mkdir(output_dir_feature + '/confusion')
+                os.makedirs(output_dir_feature + '/confusion', exist_ok=True)
             
             X_train_, X_val_, X_test = select_features(
                 data_dir, X_train_, X_val_, X_test, pearson_train, feature_select,
@@ -287,6 +354,11 @@ def main():
                                              metric=m, tissues=tissues)
                 plot_pred_vs_true(y_test, ypreds, metadata_test['tissue'],
                                   output_dir_feature, feature_select)
+
+            # free this iteration's arrays and keras models before the next one
+            del X_train_, X_val_, X_test, X_train_breast
+            keras.backend.clear_session()
+            gc.collect()
         stitch_pngs(output_dir, data_type[0], metrics=PLOT_METRICS[task])
 
     print('....... Generating evaluation reports ........')

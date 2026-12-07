@@ -345,7 +345,7 @@ def stitch_pngs(output_dir, data_type, metrics=('acc', 'rocauc')):
     report_str = ['# Report', '', '## Data Distribution', '']
     report_str.append('![data split](data_split.png)')
 
-    feature_selections = ['cdk4_6_genes', 'cdk4_6_cancer', 'pearson']
+    feature_selections = ['drug', 'drug_cosmic', 'pearson']
     for metric in metrics:
         png_metric = PNG_NAMES.get(metric, metric)
         for feature_select in feature_selections:
@@ -381,7 +381,7 @@ def comparison_plt(output_dir, metrics=('acc', 'rocauc')):
             continue
         df = pd.read_csv(path)
         df = df[df['tissue'] == 'breast'].copy()
-        df['fts'] = d.replace('cdk4_6_cancer', 'cdk46cancer').replace('cdk4_6_gene', 'cdk46gene')
+        df['fts'] = d.replace('drug_cosmic', 'drugcosmic').replace('drug', 'drug')
         dfs.append(df)
     if not dfs:
         return

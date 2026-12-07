@@ -28,7 +28,20 @@ def pearson(
 
     return X_train_, X_val_, X_test
 
-def cdk4_6_genes(
+def gene_of(col):
+    '''
+    Gene a feature column belongs to: the text before the first '_', after
+    skipping an 'snv_var_'/'snv_ref_' prefix, so SNV columns named
+    snv_var_<gene>_... are matched on <gene> instead of 'snv'. Columns already
+    named gene-first (<gene>_snv_var_...) are unaffected.
+    '''
+    col = str(col)
+    for p in ('snv_var_', 'snv_ref_'):
+        if col.startswith(p):
+            col = col[len(p):]
+    return col.split('_')[0]
+
+def drug_genes(
         data_dir, df, genes_file):
     '''
     Reads in file containing cdk4- and cdk6-related genes. Maintains only
@@ -36,25 +49,25 @@ def cdk4_6_genes(
     '''
     genes = pd.read_csv(data_dir + genes_file, header=None).iloc[:,0].to_list()
     genes = [x.lower() for x in genes]
-    x = pd.DataFrame([x.split('_')[0] for x in df.columns])
+    x = pd.DataFrame([gene_of(x) for x in df.columns])
     x = df.columns[x.isin(['label', 'cell line', 'tissue'] + genes)[0]]
     df = df.loc[:, x]
 
     return df, genes
 
-def cdk4_6_cancer_genes(
-        data_dir, df, cdk4_6_genes_filename, cancer_genes_filename):
+def drug_cosmic_genes(
+        data_dir, df, drug_genes_filename, cosmic_genes_filename):
     '''
-    Reads in files containing cdk4-, cdk6-, and cancer-related genes. Maintains
+    Reads in files containing drug- and COSMIC/cancer-related genes. Maintains
     only features that are in that list.
     '''
-    cancer_genes = pd.read_csv(data_dir + cancer_genes_filename, sep='\t')
-    cancer_genes = cancer_genes['Gene Symbol'].unique()
-    cancer_genes = [x.lower() for x in cancer_genes]
-    df_, genes = cdk4_6_genes(data_dir, df, cdk4_6_genes_filename)
-    df_genes = pd.DataFrame(genes + cancer_genes)
+    cosmic_genes = pd.read_csv(data_dir + cosmic_genes_filename, sep='\t')
+    cosmic_genes = cosmic_genes['Gene Symbol'].unique()
+    cosmic_genes = [x.lower() for x in cosmic_genes]
+    df_, genes = drug_genes(data_dir, df, drug_genes_filename)
+    df_genes = pd.DataFrame(genes + cosmic_genes)
     genes = df_genes.iloc[:, 0].unique().tolist()
-    x = pd.DataFrame([x.split('_')[0] for x in df.columns])
+    x = pd.DataFrame([gene_of(x) for x in df.columns])
     x = df.columns[x.isin(['label', 'cell line', 'tissue'] + genes)[0]]
     df = df.loc[:, x]
     
@@ -244,28 +257,28 @@ def split_data(
 
 def select_features(
     data_dir, X_train_, X_val_, X_test, pearson_train, feature_selection, 
-    cdk4_6_genes_filename=None, cancer_genes_filename=None):
+    drug_genes_filename=None, cosmic_genes_filename=None):
     '''
     Performs feature selection.
     '''
     
-    if feature_selection == 'cdk4_6_genes':
-        X_train_, genes = cdk4_6_genes(data_dir, X_train_, cdk4_6_genes_filename)
-        X_val_, genes = cdk4_6_genes(data_dir, X_val_, cdk4_6_genes_filename)
-        X_test, genes = cdk4_6_genes(data_dir, X_test, cdk4_6_genes_filename)
-    elif feature_selection == 'cdk4_6_cancer':
-        X_train_ = cdk4_6_cancer_genes(
+    if feature_selection == 'drug':
+        X_train_, genes = drug_genes(data_dir, X_train_, drug_genes_filename)
+        X_val_, genes = drug_genes(data_dir, X_val_, drug_genes_filename)
+        X_test, genes = drug_genes(data_dir, X_test, drug_genes_filename)
+    elif feature_selection == 'drug_cosmic':
+        X_train_ = drug_cosmic_genes(
             data_dir=data_dir, df=X_train_,
-            cdk4_6_genes_filename=cdk4_6_genes_filename,
-            cancer_genes_filename=cancer_genes_filename)
-        X_val_ = cdk4_6_cancer_genes(
+            drug_genes_filename=drug_genes_filename,
+            cosmic_genes_filename=cosmic_genes_filename)
+        X_val_ = drug_cosmic_genes(
             data_dir=data_dir, df=X_val_,
-            cdk4_6_genes_filename=cdk4_6_genes_filename,
-            cancer_genes_filename=cancer_genes_filename)
-        X_test = cdk4_6_cancer_genes(
+            drug_genes_filename=drug_genes_filename,
+            cosmic_genes_filename=cosmic_genes_filename)
+        X_test = drug_cosmic_genes(
             data_dir=data_dir, df=X_test,
-            cdk4_6_genes_filename=cdk4_6_genes_filename,
-            cancer_genes_filename=cancer_genes_filename)
+            drug_genes_filename=drug_genes_filename,
+            cosmic_genes_filename=cosmic_genes_filename)
     elif feature_selection == 'pearson':
         X_train_, X_val_, X_test = pearson(X_train_, X_val_, X_test, pearson_train)
     
