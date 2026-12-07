@@ -186,6 +186,26 @@ def read_wide_table(path, sep='\t', dtype=np.float32, empty='0'):
         df.insert(i, header[i], [row[j] for row in text_rows])
     return df
 
+def norm_cell_line(names):
+    '''Lower case, letters and digits only: 'HT-1080' -> 'ht1080', '23132/87' -> '2313287'.'''
+    names = names.where(names.isna(), names.astype(str))  # keep missing names missing
+    return names.str.lower().str.replace(r'[^a-z0-9]', '', regex=True)
+
+def left_join_wide(df, snv):
+    '''
+    Same as df.merge(snv, how='left', on='cell line') followed by filling
+    unmatched cell lines with 0, but one reindex instead of pandas copying the
+    1.4M-column table several times. Falls back to merge if a cell line has
+    more than one run in the SNV table.
+    '''
+    if snv['cell line'].duplicated().any():
+        out = df.merge(snv, how='left', on=['cell line'])
+        cols = [c for c in snv.columns if c != 'cell line']
+        out[cols] = out[cols].fillna(0)
+        return out
+    snv = snv.set_index('cell line').reindex(df['cell line'], fill_value=0).reset_index(drop=True)
+    return pd.concat([df.reset_index(drop=True), snv], axis=1)
+
 def prep_snv(df, kind, dict_srrs):
     '''
     Maps SRR run IDs to cell line names and renames the SNV columns to
@@ -198,7 +218,9 @@ def prep_snv(df, kind, dict_srrs):
     # 'sample' does not create a duplicate column
     df = df.drop(columns=['cell line'], errors='ignore')
     df = df.rename(columns={'sample': 'cell line'})
-    df['cell line'] = [dict_srrs[x] for x in df['cell line']]
+    df['cell line'] = [dict_srrs.get(x) for x in df['cell line']]
+    # runs with no cell line in sraruntable cannot be matched to gex rows
+    df = df[df['cell line'].notna()].reset_index(drop=True)
     df.columns = [c if c == 'cell line' else
                   c.lower().split('_', 1)[0] + f'_snv_{kind}_' + c.lower().split('_', 1)[1]
                   for c in df.columns]
@@ -236,7 +258,9 @@ def main():
     df2 = pd.read_csv(data_dir + 'isoforms_palbociclib.csv')
     srrs = pd.read_csv(data_dir + 'sraruntable.csv')
     srrs = srrs.rename(columns={'Run':'sample'})[['sample', 'cell_line']]
-    srrs['cell_line'] = srrs['cell_line'].str.replace('-','')
+    # gex/isoform names are lower case letters and digits only (e.g. '2313287',
+    # 'ht1080'); sraruntable has '23132/87', 'HT-1080'. Normalise to match.
+    srrs['cell_line'] = norm_cell_line(srrs['cell_line'])
     dict_srrs = dict(zip(srrs['sample'], srrs['cell_line']))
 
     # the SNV tables are ~19k and ~1.4M columns wide; pd.read_csv runs out of memory
@@ -244,13 +268,15 @@ def main():
     df4 = prep_snv(read_wide_table(data_dir + 'snv_ref_counts_small_celllines.csv'), 'ref', dict_srrs)
 
     df = df.merge(df2, how='inner', on=['cell line', 'ic50', 'auc', 'max_conc', 'label', 'tissue', 'her_neg_hr_pos'])
+    df['cell line'] = norm_cell_line(df['cell line'])  # no-op if already normalised
+    n_snv = int(df['cell line'].isin(set(df3['cell line'])).sum())
+    print(f'  {n_snv} of {len(df)} cell lines have SNV data')
     df = df.reset_index(drop=True)
     # same as a left merge on 'cell line' (cell lines are unique in the SNV
     # tables), but one reindex instead of pandas copying 1.4M columns.
     # Cell lines with no SNV data get 0, matching the empty-cell fill.
-    df3 = df3.set_index('cell line').reindex(df['cell line'], fill_value=0).reset_index(drop=True)
-    df4 = df4.set_index('cell line').reindex(df['cell line'], fill_value=0).reset_index(drop=True)
-    df = pd.concat([df, df3, df4], axis=1)
+    df = left_join_wide(df, df3)
+    df = left_join_wide(df, df4)
     del df2, df3, df4
     gc.collect()
 
