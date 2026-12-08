@@ -249,6 +249,8 @@ def main():
     hyperband_iterations = args.hyperband_iterations
     drug_filename = 'palbociclib.txt'
     cosmic_genes_filename = 'cosmic_genes.tsv'
+    # breast cell line annotations (cell line, er, pr, her, brca, subtype)
+    breast_meta_path = data_dir + 'metda.tsv'
 
     if not os.path.isdir(output_dir):
         os.mkdir(output_dir)
@@ -268,9 +270,8 @@ def main():
     df4 = prep_snv(read_wide_table(data_dir + 'snv_ref_counts_small_celllines.csv'), 'ref', dict_srrs)
 
     df = df.merge(df2, how='inner', on=['cell line', 'ic50', 'auc', 'max_conc', 'label', 'tissue', 'her_neg_hr_pos'])
-    df['cell line'] = norm_cell_line(df['cell line'])  # no-op if already normalised
+    df['cell line'] = norm_cell_line(df['cell line']) 
     n_snv = int(df['cell line'].isin(set(df3['cell line'])).sum())
-    print(f'  {n_snv} of {len(df)} cell lines have SNV data')
     df = df.reset_index(drop=True)
     # same as a left merge on 'cell line' (cell lines are unique in the SNV
     # tables), but one reindex instead of pandas copying 1.4M columns.
@@ -288,14 +289,16 @@ def main():
 
     print('....... Splitting and scaling data ...........')
     X_train_split, y_train, X_val_split, y_val_, X_test_split, y_test, pearson_train, metadata = split_data(output_dir=output_dir, df=df)
+    plot_breast_ic50(metadata, output_dir, brca_path=breast_meta_path)
     datatypes_searchsymbols = [
         (['gex'], ['ensg', 'tissue_']),
-        (['isoforms'], ['enst', 'tissue_']),
+        (['iso'], ['enst', 'tissue_']),
         (['snv'], ['snv_var', 'tissue_']),
         (['snv'], ['snv_ref', 'tissue_']),
         (['snv'], ['snv_var', 'snv_ref', 'tissue_']),
-        (['gene_iso'], ['ensg', 'enst', 'tissue_']),
-        (['gene_iso_snv'], ['snv', 'ensg', 'enst', 'tissue_'])]
+        (['gex_iso'], ['ensg', 'enst', 'tissue_']),
+        (['gex_iso_snv'], ['snv', 'ensg', 'enst', 'tissue_']),
+        (['iso_snv'], ['snv', 'enst', 'tissue_'])]
     
     for data_type, search_symbol in datatypes_searchsymbols:
         if data_type[0] in ('snv', 'snv_ref', 'snv_var'):
@@ -368,6 +371,10 @@ def main():
             evaluation_df['model'] = evaluation_df['model'].replace(MODEL_NAMES)
             evaluation_df.to_csv(output_dir_feature + '/evaluation_df.csv', index=False)
             metadata_test.to_csv(output_dir_feature + '/metadata_test.csv', index=False)
+            if task == 'classification':
+                plot_breast_predictions(metadata, metadata_test, output_dir_feature,
+                                        feature_label=f'{feature_select}, {data_type[0]}',
+                                        brca_path=breast_meta_path)
 
             if task == 'classification':
                 # plot_combined_rocauc(evaluation_df, feature_select, output_dir_feature, tissues=tissues)
