@@ -416,11 +416,32 @@ def stitch_pngs_breast_only(output_dir, img_width=700, metrics=('acc', 'rocauc')
     '''
     report_str = ['# Report - Breast Only', '', '## Data Distribution', '']
     report_str.append('![data split](data_split_breast.png)')
+    if os.path.isfile(f'{output_dir}/breast_ic50.png'):
+        report_str.extend(['', '## Drug Response (IC50)', ''])
+        report_str.append('![breast ic50](breast_ic50.png)')
     for metric in metrics:
         if not os.path.isfile(f'{output_dir}/comparison_{metric}.png'):
             continue
         report_str.extend(['', f'## Evaluation - {METRIC_TITLES.get(metric, metric)}', ''])
         report_str.append(f'![{metric}](comparison_{metric}.png)')
+
+    pred_pngs = [d for d in sorted(os.listdir(output_dir))
+                 if os.path.isfile(os.path.join(output_dir, d, 'breast_predictions.png'))]
+    if pred_pngs:
+        for d in pred_pngs:
+            report_str.extend(['', f'### {d}', '',
+                               f'![predictions {d}]({d}/breast_predictions.png)'])
+
+    pred_pngs = [d for d in sorted(os.listdir(output_dir))
+                 if os.path.isfile(os.path.join(output_dir, d, 'breast_predictions.png'))]
+    if pred_pngs:
+        report_str.extend(['', '## Test Predictions', '',
+                           'Breast test cell lines for each model (classification: '
+                           'correct or incorrect; regression: predicted vs actual IC50). '
+                           'Training and validation cell lines in gray.'])
+        for d in pred_pngs:
+            report_str.extend(['', f'### {d}', '',
+                               f'![predictions {d}]({d}/breast_predictions.png)'])
 
     md = '\n'.join(report_str) + '\n'
     with open(output_dir + '/report_breast.md', 'w') as f:

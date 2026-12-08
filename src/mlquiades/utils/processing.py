@@ -211,6 +211,10 @@ def split_data(
     metadata_train = X_train_[['label', 'cell line', 'tissue']].copy()
     metadata_val = X_val_[['label', 'cell line', 'tissue']].copy()
     metadata_test = X_test[['label', 'cell line', 'tissue']].copy()
+    # keep IC50 for the breast IC50 plots
+    metadata_train['ic50'] = X_train_['for_pearson_calculation'].to_numpy()
+    metadata_val['ic50'] = X_val_['for_pearson_calculation'].to_numpy()
+    metadata_test['ic50'] = X_test['for_pearson_calculation'].to_numpy()
     metadata_train['train_val_test'] = 'train'
     metadata_val['train_val_test'] = 'val'
     metadata_test['train_val_test'] = 'test'
