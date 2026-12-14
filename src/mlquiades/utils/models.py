@@ -1,3 +1,4 @@
+import gc
 import math
 import keras
 import keras_tuner
@@ -195,6 +196,15 @@ def evaluate_regression(name, predict, X_test, y_test, metadata_test):
     evaluation_df.append([name, 'all_tissues', *scores(y_true_all, y_pred), len(y_true_all)])
     return pd.DataFrame(evaluation_df), y_pred
 
+class ClearHyperband(keras_tuner.Hyperband):
+    '''
+    Hyperband that frees the previous trial's models before building the next one.
+    '''
+    def run_trial(self, trial, *args, **kwargs):
+        keras.backend.clear_session()
+        gc.collect()
+        return super().run_trial(trial, *args, **kwargs)
+
 def neural_net_with_hyperband(
         X_train_ros, y_train_ros, X_val_, y_val_, X_test, y_test,
         step_size_nodes, min_nodes, max_nodes, factor, executions_per_trial,
@@ -237,14 +247,13 @@ def neural_net_with_hyperband(
         y_test = y_test.replace(-1, 0)
         y_train_ros = y_train_ros.replace(-1, 0)
         y_val_ = y_val_.replace(-1, 0)
-    build_model(keras_tuner.HyperParameters())
 
-    tuner = keras_tuner.Hyperband(hypermodel=build_model,
-                                  objective=keras_tuner.Objective(monitor, direction=mode),
-                                  max_epochs=epochs, factor=factor,
-                                  hyperband_iterations=hyperband_iterations,
-                                  executions_per_trial=executions_per_trial, seed=random_state,
-                                  overwrite=True, directory=output_dir, project_name='nn_hb')
+    tuner = ClearHyperband(hypermodel=build_model,
+                           objective=keras_tuner.Objective(monitor, direction=mode),
+                           max_epochs=epochs, factor=factor,
+                           hyperband_iterations=hyperband_iterations,
+                           executions_per_trial=executions_per_trial, seed=random_state,
+                           overwrite=True, directory=output_dir, project_name='nn_hb')
 
     stop_early = keras.callbacks.EarlyStopping(monitor=monitor, mode=mode,
                                                patience=patience, min_delta=min_delta)
@@ -264,10 +273,14 @@ def neural_net_with_hyperband(
                    verbose=0)
 
     metadata_test = metadata[metadata['train_val_test'] == 'test'].reset_index(drop=True)
-    
+
     if task == 'regression':
-        return evaluate_regression(
+        result = evaluate_regression(
             'nn_hb', lambda X: best_model.predict(X, verbose=0), X_test, y_test, metadata_test)
+        del tuner, best_model
+        keras.backend.clear_session()
+        gc.collect()
+        return result
     
     evaluation_df = []
     for tissue in metadata_test['tissue'].unique():
@@ -302,6 +315,9 @@ def neural_net_with_hyperband(
         plot_confusion_matrix(
             y_test['label'], y_pred, output_dir, model_name='nn_hb', nn=True)
 
+    del tuner, best_model
+    keras.backend.clear_session()
+    gc.collect()
     return pd.DataFrame(evaluation_df), y_pred
 
 def random_forest(

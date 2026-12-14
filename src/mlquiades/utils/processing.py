@@ -20,7 +20,7 @@ def pearson(
     f=f.transpose()
     f.columns = ['rho','pvalue']
     f = pd.DataFrame(f).sort_values(by='rho', ascending=False)
-    genes = f.index[f.rho>=.3]
+    genes = f.index[f.rho.abs()>=.3]
 
     X_train_ = X_train_.loc[:, X_train_.columns.isin(genes)]
     X_val_ = X_val_.loc[:, X_val_.columns.isin(genes)]

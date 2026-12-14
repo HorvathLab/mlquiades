@@ -6,6 +6,7 @@ import gzip
 import argparse
 import keras
 from utils import *
+import tensorflow as tf
 from sklearn.preprocessing import OneHotEncoder
 
 print('....... Parsing arguments .......')
@@ -266,19 +267,19 @@ def main():
     dict_srrs = dict(zip(srrs['sample'], srrs['cell_line']))
 
     # the SNV tables are ~19k and ~1.4M columns wide; pd.read_csv runs out of memory
-    df3 = prep_snv(read_wide_table(data_dir + 'snv_var_counts_small_celllines.csv'), 'var', dict_srrs)
-    df4 = prep_snv(read_wide_table(data_dir + 'snv_ref_counts_small_celllines.csv'), 'ref', dict_srrs)
+    # df3 = prep_snv(read_wide_table(data_dir + 'snv_var_counts_small_celllines.csv'), 'var', dict_srrs)
+    # df4 = prep_snv(read_wide_table(data_dir + 'snv_ref_counts_small_celllines.csv'), 'ref', dict_srrs)
 
     df = df.merge(df2, how='inner', on=['cell line', 'ic50', 'auc', 'max_conc', 'label', 'tissue', 'her_neg_hr_pos'])
     df['cell line'] = norm_cell_line(df['cell line']) 
-    n_snv = int(df['cell line'].isin(set(df3['cell line'])).sum())
+    # n_snv = int(df['cell line'].isin(set(df3['cell line'])).sum())
     df = df.reset_index(drop=True)
     # same as a left merge on 'cell line' (cell lines are unique in the SNV
     # tables), but one reindex instead of pandas copying 1.4M columns.
     # Cell lines with no SNV data get 0, matching the empty-cell fill.
-    df = left_join_wide(df, df3)
-    df = left_join_wide(df, df4)
-    del df2, df3, df4
+    # df = left_join_wide(df, df3)
+    # df = left_join_wide(df, df4)
+    del df2 #, df3 #, df4
     gc.collect()
 
     encoder = OneHotEncoder(sparse_output=False).set_output(transform='pandas')
@@ -291,14 +292,14 @@ def main():
     X_train_split, y_train, X_val_split, y_val_, X_test_split, y_test, pearson_train, metadata = split_data(output_dir=output_dir, df=df)
     plot_breast_ic50(metadata, output_dir, brca_path=breast_meta_path)
     datatypes_searchsymbols = [
-        (['gex'], ['ensg', 'tissue_']),
-        (['iso'], ['enst', 'tissue_']),
-        (['snv'], ['snv_var', 'tissue_']),
-        (['snv'], ['snv_ref', 'tissue_']),
-        (['snv'], ['snv_var', 'snv_ref', 'tissue_']),
         (['gex_iso'], ['ensg', 'enst', 'tissue_']),
-        (['gex_iso_snv'], ['snv', 'ensg', 'enst', 'tissue_']),
-        (['iso_snv'], ['snv', 'enst', 'tissue_'])]
+        (['gex'], ['ensg', 'tissue_']),
+        (['iso'], ['enst', 'tissue_']),]
+        # (['gex_iso_snv'], ['snv_var', 'ensg', 'enst', 'tissue_']),
+        # (['iso_snv'], ['snv_var', 'enst', 'tissue_']),
+        # (['snv'], ['snv_var', 'tissue_']),]
+        # (['snv'], ['snv_ref', 'tissue_']),
+        # (['snv'], ['snv_var', 'snv_ref', 'tissue_']),]
     
     for data_type, search_symbol in datatypes_searchsymbols:
         if data_type[0] in ('snv', 'snv_ref', 'snv_var'):
