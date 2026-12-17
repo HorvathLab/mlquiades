@@ -23,3 +23,8 @@ dependencies = [
     "torch==2.0.1",
     "zenodo-get>=1.6.1",
 ]
+
+[project.optional-dependencies]
+gpu = [
+    "tensorflow[and-cuda]==2.18.1 ; sys_platform == 'linux'",
+]

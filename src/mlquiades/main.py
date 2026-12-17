@@ -1,5 +1,6 @@
 import os
 os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "2")
+os.environ.setdefault("TF_GPU_ALLOCATOR", "cuda_malloc_async")
 import gc
 import sys
 import gzip
@@ -7,6 +8,8 @@ import argparse
 import keras
 from utils import *
 import tensorflow as tf
+for gpu in tf.config.list_physical_devices("GPU"):
+    tf.config.experimental.set_memory_growth(gpu, True)
 from sklearn.preprocessing import OneHotEncoder
 
 print('....... Parsing arguments .......')
@@ -262,12 +265,11 @@ def main():
     srrs = pd.read_csv(data_dir + 'sraruntable.csv')
     srrs = srrs.rename(columns={'Run':'sample'})[['sample', 'cell_line']]
     # gex/isoform names are lower case letters and digits only (e.g. '2313287',
-    # 'ht1080'); sraruntable has '23132/87', 'HT-1080'. Normalise to match.
+    # 'ht1080'); sraruntable has '23132/87', 'HT-1080'. Normalize to match.
     srrs['cell_line'] = norm_cell_line(srrs['cell_line'])
     dict_srrs = dict(zip(srrs['sample'], srrs['cell_line']))
 
-    # the SNV tables are ~19k and ~1.4M columns wide; pd.read_csv runs out of memory
-    # df3 = prep_snv(read_wide_table(data_dir + 'snv_var_counts_small_celllines.csv'), 'var', dict_srrs)
+    df3 = prep_snv(read_wide_table(data_dir + 'snvs.csv'), 'var', dict_srrs)
     # df4 = prep_snv(read_wide_table(data_dir + 'snv_ref_counts_small_celllines.csv'), 'ref', dict_srrs)
 
     df = df.merge(df2, how='inner', on=['cell line', 'ic50', 'auc', 'max_conc', 'label', 'tissue', 'her_neg_hr_pos'])

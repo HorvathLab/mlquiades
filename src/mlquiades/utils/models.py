@@ -1,6 +1,9 @@
+import os
 import gc
+import json
 import math
 import keras
+import shutil
 import keras_tuner
 from .task import *
 import numpy as np
@@ -247,7 +250,13 @@ def neural_net_with_hyperband(
         y_test = y_test.replace(-1, 0)
         y_train_ros = y_train_ros.replace(-1, 0)
         y_val_ = y_val_.replace(-1, 0)
-
+    
+    X_train_ros = np.asarray(X_train_ros, dtype=np.float32)
+    X_val_ = np.asarray(X_val_, dtype=np.float32)
+    X_test = np.asarray(X_test, dtype=np.float32)
+    y_train_ros = y_train_ros.astype(np.float32)
+    y_val_ = y_val_.astype(np.float32)
+    
     tuner = ClearHyperband(hypermodel=build_model,
                            objective=keras_tuner.Objective(monitor, direction=mode),
                            max_epochs=epochs, factor=factor,
@@ -263,6 +272,10 @@ def neural_net_with_hyperband(
     best_hp = tuner.get_best_hyperparameters(num_trials=1)[0]
     print('nn best params:', best_hp.values)
 
+    with open(os.path.join(output_dir, 'nn_hb_best_hp.json'), 'w') as f:
+        json.dump(best_hp.values, f, indent=2)
+    shutil.rmtree(os.path.join(output_dir, 'nn_hb'), ignore_errors=True)
+    
     # the best trial may come from a bracket that stopped after only a few
     # epochs, so refit its hyperparameters for up to the full epoch budget
     best_model = tuner.hypermodel.build(best_hp)
