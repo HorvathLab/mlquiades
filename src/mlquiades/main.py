@@ -272,7 +272,7 @@ def main():
     df3 = prep_snv(read_wide_table(data_dir + 'snvs.csv'), 'var', dict_srrs)
     # df4 = prep_snv(read_wide_table(data_dir + 'snv_ref_counts_small_celllines.csv'), 'ref', dict_srrs)
 
-    df = df.merge(df2, how='inner', on=['cell line', 'ic50', 'auc', 'max_conc', 'label', 'tissue', 'her_neg_hr_pos'])
+    df = df.merge(df2, how='inner', on=['cell line', 'ln_ic50', 'auc', 'max_conc', 'label', 'tissue', 'her_neg_hr_pos'])
     df['cell line'] = norm_cell_line(df['cell line']) 
     # n_snv = int(df['cell line'].isin(set(df3['cell line'])).sum())
     df = df.reset_index(drop=True)
@@ -287,11 +287,11 @@ def main():
     encoder = OneHotEncoder(sparse_output=False).set_output(transform='pandas')
     encoded_cols = encoder.fit_transform(df[['tissue']])
     df = pd.concat([df, encoded_cols], axis=1)
-    df['for_pearson_calculation'] = df['ic50']
-    df = df.dropna(subset=['label']).drop(columns=['ic50', 'auc', 'max_conc'])
+    df['for_pearson_calculation'] = df['ln_ic50']
+    df = df.dropna(subset=['label', 'for_pearson_calculation']).drop(columns=['ln_ic50', 'auc', 'max_conc'])
 
     print('....... Splitting and scaling data ...........')
-    X_train_split, y_train, X_val_split, y_val_, X_test_split, y_test, pearson_train, metadata = split_data(output_dir=output_dir, df=df)
+    X_train_split, y_train, X_val_split, y_val_, X_test_split, y_test, pearson_train, metadata = split_data(output_dir=output_dir, df=df, task=task)
     plot_breast_ic50(metadata, output_dir, brca_path=breast_meta_path)
     datatypes_searchsymbols = [
         (['gex_iso'], ['ensg', 'enst', 'tissue_']),

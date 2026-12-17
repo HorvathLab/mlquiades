@@ -206,22 +206,23 @@ def split_data(
     if task == 'regression':
         # split was done on the binary class; the model targets are the continuous values
         y_train_, y_val_, y_test = (
-            d[['target']].rename(columns={'target': 'label'}) for d in (X_train_, X_val_, X_test))
+            d[['for_pearson_calculation']].rename(columns={'for_pearson_calculation': 'label'})
+            for d in (X_train_, X_val_, X_test))
 
     metadata_train = X_train_[['label', 'cell line', 'tissue']].copy()
     metadata_val = X_val_[['label', 'cell line', 'tissue']].copy()
     metadata_test = X_test[['label', 'cell line', 'tissue']].copy()
     # keep IC50 for the breast IC50 plots
-    metadata_train['ic50'] = X_train_['for_pearson_calculation'].to_numpy()
-    metadata_val['ic50'] = X_val_['for_pearson_calculation'].to_numpy()
-    metadata_test['ic50'] = X_test['for_pearson_calculation'].to_numpy()
+    metadata_train['ln_ic50'] = X_train_['for_pearson_calculation'].to_numpy()
+    metadata_val['ln_ic50'] = X_val_['for_pearson_calculation'].to_numpy()
+    metadata_test['ln_ic50'] = X_test['for_pearson_calculation'].to_numpy()
     metadata_train['train_val_test'] = 'train'
     metadata_val['train_val_test'] = 'val'
     metadata_test['train_val_test'] = 'test'
     pearson_train = X_train_['for_pearson_calculation']
 
     drop_cols = ['label', 'cell line', 'tissue', 'for_pearson_calculation',
-                 'her_neg_hr_pos', 'target']
+                 'her_neg_hr_pos']
     X_train_ = X_train_.drop(columns=drop_cols, errors='ignore')
     X_val_ = X_val_.drop(columns=drop_cols, errors='ignore')
     X_test = X_test.drop(columns=drop_cols, errors='ignore')

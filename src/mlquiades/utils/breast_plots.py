@@ -26,7 +26,7 @@ def _norm_name(names):
 def breast_ic50_table(metadata, brca_path=None):
     '''
     Breast cell lines from metadata (needs 'cell line', 'tissue', 'label',
-    'train_val_test', 'ic50'), ranked by IC50, with BRCA status from the
+    'train_val_test', 'ln_ic50'), ranked by IC50, with BRCA status from the
     metadata tsv ('cell line' and 'brca' columns). Cell lines missing from the
     tsv get brca 'nan'.
     '''
@@ -39,7 +39,7 @@ def breast_ic50_table(metadata, brca_path=None):
         brca = meta.drop_duplicates('key').set_index('key')['brca']
         b['brca'] = b['key'].map(brca).fillna('nan').astype(str)
     b['response'] = np.where(b['label'] == 1, 'resistant', 'sensitive')
-    b = b.sort_values('ic50', kind='stable').reset_index(drop=True)
+    b = b.sort_values('ln_ic50', kind='stable').reset_index(drop=True)
     b['rank'] = np.arange(len(b))
     return b
 
@@ -50,8 +50,8 @@ def ic50_threshold(metadata):
     sensitive and the lowest resistant IC50 over all tissues. None if the
     classes overlap (then the labels were not set by one IC50 cut-off).
     '''
-    sens = metadata.loc[metadata['label'] == -1, 'ic50']
-    res = metadata.loc[metadata['label'] == 1, 'ic50']
+    sens = metadata.loc[metadata['label'] == -1, 'ln_ic50']
+    res = metadata.loc[metadata['label'] == 1, 'ln_ic50']
     if len(sens) == 0 or len(res) == 0 or sens.max() >= res.min():
         return None
     return (sens.max() + res.min()) / 2
@@ -59,7 +59,7 @@ def ic50_threshold(metadata):
 
 def _ranked_scatter(ax, b, hue, palette, hue_title, title, threshold):
     styles = [s for s in BRCA_MARKERS if s in set(b['brca'])]
-    sns.scatterplot(data=b, x='rank', y='ic50', hue=hue, palette=palette,
+    sns.scatterplot(data=b, x='rank', y='ln_ic50', hue=hue, palette=palette,
                     hue_order=[h for h in palette if h in set(b[hue])],
                     style='brca', style_order=styles, markers=BRCA_MARKERS,
                     s=45, edgecolor='none', ax=ax)
@@ -177,14 +177,14 @@ def plot_breast_regression(metadata, metadata_test, output_dir, feature_label,
         rest, test = d[~is_test], d[is_test]
         for brca, m in BRCA_MARKERS.items():
             r = rest[rest['brca'] == brca]
-            ax.scatter(r['rank'], r['ic50'], marker=m, s=45, color='#b0b0b0', linewidths=0)
+            ax.scatter(r['rank'], r['ln_ic50'], marker=m, s=45, color='#b0b0b0', linewidths=0)
             s = test[test['brca'] == brca]
-            ax.scatter(s['rank'], s['ic50'], marker=m, s=55, color=c_actual, linewidths=0, zorder=3)
+            ax.scatter(s['rank'], s['ln_ic50'], marker=m, s=55, color=c_actual, linewidths=0, zorder=3)
             ax.scatter(s['rank'], s['pred'], marker=m, s=55, facecolors='none',
                        edgecolors=c_pred, linewidths=1.5, zorder=3)
-        ax.vlines(test['rank'], test['ic50'], test['pred'], colors=c_pred, linewidth=1.2, zorder=2)
-        err = (test['pred'] - test['ic50']).abs()
-        for x, y0, y1, e in zip(test['rank'], test['ic50'], test['pred'], err):
+        ax.vlines(test['rank'], test['ln_ic50'], test['pred'], colors=c_pred, linewidth=1.2, zorder=2)
+        err = (test['pred'] - test['ln_ic50']).abs()
+        for x, y0, y1, e in zip(test['rank'], test['ln_ic50'], test['pred'], err):
             ax.annotate(f'{e:.1f}', (x, (y0 + y1) / 2), xytext=(4, 0), textcoords='offset points',
                         fontsize=8, color=c_pred, va='center')
         if threshold is not None:
