@@ -30,7 +30,8 @@ CLS_COLUMNS = ['model', 'tissue', 'acc', 'rocauc', 'f1', 'n_0', 'n_1']
 PLOT_METRICS = {'classification': ['acc', 'f1'], 'regression': ['spearman', 'rmse']}
 
 MODEL_NAMES = {'nn_hb': 'nn', 'ridge_classification': 'ridge', 'ridge_regression': 'ridge',
-               'svm': 'svm2', 'svm_l1': 'svm1', 'lasso': 'lasso'}
+               'svm': 'svm2', 'svm_l1': 'svm1', 'lasso': 'lasso',
+               'baseline_mean': 'baseline', 'baseline_majority': 'baseline'}
 def tissue_order(tissues):
     '''
     Fixed tissue order used by every plot: all_tissues first, then alphabetical.

@@ -269,7 +269,7 @@ def main():
     srrs['cell_line'] = norm_cell_line(srrs['cell_line'])
     dict_srrs = dict(zip(srrs['sample'], srrs['cell_line']))
 
-    df3 = prep_snv(read_wide_table(data_dir + 'snvs.csv'), 'var', dict_srrs)
+    # df3 = prep_snv(read_wide_table(data_dir + 'snvs_palbociclib_directtargetonly.csv'), 'var', dict_srrs)
     # df4 = prep_snv(read_wide_table(data_dir + 'snv_ref_counts_small_celllines.csv'), 'ref', dict_srrs)
 
     df = df.merge(df2, how='inner', on=['cell line', 'ln_ic50', 'auc', 'max_conc', 'label', 'tissue', 'her_neg_hr_pos'])
@@ -359,10 +359,25 @@ def main():
             ypreds = {'nn_hb': nn_ypred, 'svm': svm_ypred, 'rf': rf_ypred,
                       'ridge': ridge_ypred,
                       ('svm_l1' if task == 'classification' else 'lasso'): svm_l1_ypred}
+
+            model_dfs = [nn_hb, svmach, rf, ridge, svm_l1]
+            # baseline: so that every score above has a reference point
+            metadata_test_idx = metadata[
+                metadata['train_val_test'] == 'test'].reset_index(drop=True)
+            if task == 'regression':
+                baseline, baseline_ypred = baseline_regression(
+                    y_train_, X_test, y_test, metadata_test_idx)
+                ypreds['baseline_mean'] = baseline_ypred
+            else:
+                baseline, baseline_ypred = baseline_classification(
+                    y_train_, X_test, y_test, metadata_test_idx)
+                ypreds['baseline_majority'] = baseline_ypred
+            model_dfs.append(baseline)
+            
             for name, yp in ypreds.items():
                 metadata_test[name + '_ypred'] = np.ravel(yp)
 
-            evaluation_df = pd.concat([nn_hb, svmach, rf, ridge, svm_l1])
+            evaluation_df = pd.concat(model_dfs)
             tissues = tissue_order(metadata['tissue'])
 
             if task == 'classification':
@@ -374,10 +389,15 @@ def main():
             evaluation_df['model'] = evaluation_df['model'].replace(MODEL_NAMES)
             evaluation_df.to_csv(output_dir_feature + '/evaluation_df.csv', index=False)
             metadata_test.to_csv(output_dir_feature + '/metadata_test.csv', index=False)
+
             if task == 'classification':
                 plot_breast_predictions(metadata, metadata_test, output_dir_feature,
                                         feature_label=f'{feature_select}, {data_type[0]}',
                                         brca_path=breast_meta_path)
+            else:
+                plot_breast_regression(metadata, metadata_test, output_dir_feature,
+                                       feature_label=f'{feature_select}, {data_type[0]}',
+                                       brca_path=breast_meta_path)
 
             if task == 'classification':
                 # plot_combined_rocauc(evaluation_df, feature_select, output_dir_feature, tissues=tissues)

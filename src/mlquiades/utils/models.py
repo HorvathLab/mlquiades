@@ -41,11 +41,93 @@ REGRESSION_SCORES = {
 
 from sklearn.metrics import make_scorer
 
-def _spearman_score(y, p):
-    rho = stats.spearmanr(y, p)[0] if np.std(p) > 0 else 0.0
-    return 0.0 if np.isnan(rho) else rho
+MIN_STD_FRAC = 0.10
 
-SPEARMAN_SCORER = make_scorer(_spearman_score)
+def regression_scorer(y_ref, min_std_frac=MIN_STD_FRAC):
+    '''
+    Selection score for the regression models: negative RMSE, with a guard
+    against degenerate candidates.
+
+    Tuning on Spearman selects for rank order only. Because a rank correlation
+    is invariant to any monotone rescaling, it cannot see a model that orders
+    the cell lines correctly but predicts them on the wrong scale: an
+    under-regularized ridge whose worst prediction is -85, and a collapsed SVR
+    that returns the training mean for every sample with noise in the third
+    decimal, both score well on Spearman. RMSE sees both. Spearman is still
+    reported by REGRESSION_SCORES, it is just no longer what the search
+    optimizes.
+
+    The guard rejects any candidate whose predictions vary less than
+    min_std_frac of the target's own spread. That is not a model, it is a
+    constant with noise on it, and `np.std(p) > 0` does not catch it.
+    `y_ref` is the training target, so the threshold does not move with
+    whatever fold is being scored.
+    '''
+    floor = min_std_frac * float(np.std(np.ravel(np.asarray(y_ref, dtype=float))))
+
+    def score(y, p):
+        p = np.ravel(np.asarray(p, dtype=float))
+        if not np.all(np.isfinite(p)) or np.std(p) < floor:
+            return -np.inf
+        return -np.sqrt(metrics.mean_squared_error(y, p))
+
+    return make_scorer(score)
+
+def baseline_regression(y_train, X_test, y_test, metadata_test, name='baseline_mean'):
+    '''
+    The constant predictor: ignores X entirely and returns the mean of the
+    training target for every test sample. Reported as one more row of
+    evaluation_df so that every model's RMSE has a reference point -- a model
+    that does not beat this row has extracted nothing from the features.
+    Its spearman is NaN by construction, since a constant has no ranking.
+    '''
+    mean = float(np.ravel(np.asarray(y_train, dtype=float)).mean())
+    return evaluate_regression(
+        name, lambda X: np.full(X.shape[0], mean), X_test, y_test, metadata_test)
+
+def _baseline_class_scores(y_true, majority):
+    '''acc / rocauc / f1 / counts for a constant prediction, same columns as the models.'''
+    y_true = pd.Series(np.ravel(np.asarray(y_true)))
+    y_pred = np.full(len(y_true), majority)
+    acc = metrics.accuracy_score(y_true, y_pred)
+    # same guard the models use, so the rows are comparable tissue by tissue
+    rocauc = roc_auc_score(y_true, y_pred) if has_enough_samples(y_true) else np.nan
+    f1 = f1_resistant(y_true, y_pred)
+    zeros, ones = counter(y_true, y_pred)
+    return [acc, rocauc, f1, zeros, ones]
+
+def baseline_classification(y_train, X_test, y_test, metadata_test, name='baseline_majority'):
+    '''
+    The majority-class predictor: ignores X and returns the most frequent
+    training label for every test sample. The classification counterpart of
+    baseline_regression, and needed for the same reason -- accuracy and F1 have
+    no natural zero, so neither can be read without one.
+
+    F1 is the sharp case here. f1_resistant scores the +1 class, which is the
+    majority class, so a constant '+1' collects recall 1.0 and precision equal
+    to the class prevalence: ~0.73 on the full test set and ~0.93 on a tissue
+    as skewed as lymphoid. Those are the numbers a real model has to clear, and
+    they are high enough to be mistaken for good scores.
+
+    ROCAUC is the exception and is reported only for completeness: it is
+    self-normalizing, so a constant scores 0.5 by construction wherever the
+    tissue has both classes.
+    '''
+    y_tr = np.ravel(np.asarray(y_train))
+    labels, counts = np.unique(y_tr, return_counts=True)
+    majority = labels[int(np.argmax(counts))]
+
+    y_true_all = y_test.reset_index(drop=True)
+    if isinstance(y_true_all, pd.DataFrame):
+        y_true_all = y_true_all['label']
+
+    rows = []
+    for tissue in metadata_test['tissue'].unique():
+        mask = (metadata_test['tissue'] == tissue).to_numpy()
+        if mask.sum() > 0:
+            rows.append([name, tissue, *_baseline_class_scores(y_true_all[mask], majority)])
+    rows.append([name, 'all_tissues', *_baseline_class_scores(y_true_all, majority)])
+    return pd.DataFrame(rows), np.full(X_test.shape[0], majority)
 
 def has_enough_samples(labels, min_per_class=MIN_PER_CLASS):
     '''
@@ -104,7 +186,12 @@ def hyperband_search(
             cv=cv, scoring=scoring, refit=False, random_state=random_state + s,
             n_jobs=n_jobs)
         search.fit(X, y)
-        if search.best_score_ > best_score:
+        # `or best_params is None`: the degeneracy guard in regression_scorer
+        # scores a rejected candidate -inf, and -inf > -inf is False, so a
+        # bracket in which every candidate collapsed would otherwise leave
+        # best_params None and silently refit the estimator's defaults. A
+        # printed val score of -inf means every candidate was rejected.
+        if best_params is None or search.best_score_ > best_score:
             best_score, best_params = search.best_score_, search.best_params_
 
     best_model = clone(estimator)
@@ -350,16 +437,18 @@ def random_forest(
 
     if task == 'classification':
         estimator, scoring = RandomForestClassifier(random_state=random_state), 'roc_auc'
+        scoring_name = 'roc_auc'
         param_distributions['class_weight'] = [None, 'balanced']
     else:
-        estimator, scoring = RandomForestRegressor(random_state=random_state), SPEARMAN_SCORER
+        estimator = RandomForestRegressor(random_state=random_state)
+        scoring, scoring_name = regression_scorer(y_train_ros), 'neg_rmse'
 
     clf, best_params, best_score = hyperband_search(
         estimator, param_distributions,
         X_train_ros, y_train_ros, X_val, y_val, resource='n_estimators',
         max_resource=max_estimators, eta=eta, random_state=random_state,
         scoring=scoring)
-    print('rf best params:', best_params, f'val {scoring}:', best_score)
+    print('rf best params:', best_params, f'val {scoring_name}:', best_score)
 
     metadata_test = metadata[metadata['train_val_test']=='test'].reset_index(drop=True)
 
@@ -413,19 +502,19 @@ def ridge_model(
     param_distributions = {
         'alpha': loguniform(1e-4, 1e4),
         'fit_intercept': [True, False]}
-    param_distributions = {'alpha': loguniform(1e-4, 1e4)}
 
     if task == 'classification':
         estimator, scoring = RidgeClassifier(), 'roc_auc'
-        param_distributions['fit_intercept'] = [True, False]
+        scoring_name = 'roc_auc'
         param_distributions['class_weight'] = [None, 'balanced']
     else:
-        estimator, scoring = Ridge(), SPEARMAN_SCORER
+        estimator = Ridge()
+        scoring, scoring_name = regression_scorer(y_train_ros), 'neg_rmse'
 
     clf, best_params, best_score = hyperband_search(
         estimator, param_distributions, X_train_ros, y_train_ros, X_val, y_val,
         resource='n_samples', eta=eta, random_state=random_state, scoring=scoring)
-    print('ridge best params:', best_params, f'val {scoring}:', best_score)
+    print('ridge best params:', best_params, f'val {scoring_name}:', best_score)
 
     metadata_test = metadata[metadata['train_val_test']=='test'].reset_index(drop=True)
 
@@ -482,15 +571,17 @@ def svm_model(
     
     if task == 'classification':
         estimator, scoring = svm.SVC(), 'roc_auc'
+        scoring_name = 'roc_auc'
         param_distributions['class_weight'] = [None, 'balanced']
     else:
-        estimator, scoring = svm.SVR(), SPEARMAN_SCORER
+        estimator = svm.SVR()
+        scoring, scoring_name = regression_scorer(y_train), 'neg_rmse'
         param_distributions['epsilon'] = loguniform(1e-3, 1e0)
-    
+
     clf, best_params, best_score = hyperband_search(
         estimator, param_distributions, X_train, y_train, X_val, y_val,
         resource='n_samples', eta=eta, random_state=random_state, scoring=scoring)
-    print('svm best params:', best_params, f'val {scoring}:', best_score)
+    print('svm best params:', best_params, f'val {scoring_name}:', best_score)
 
     metadata_test = metadata[metadata['train_val_test']=='test'].reset_index(drop=True)
 
@@ -543,12 +634,14 @@ def l1_svm(
     '''
     if task == 'classification':
         name, scoring = 'svm_l1', 'roc_auc'
+        scoring_name = 'roc_auc'
         estimator = svm.LinearSVC(penalty='l1', loss='squared_hinge', dual=False, max_iter=5000)
         param_distributions = {
             'C': loguniform(1e-3, 1e2),
             'class_weight': [None, 'balanced']}
     else:
-        name, scoring = 'lasso', SPEARMAN_SCORER
+        name = 'lasso'
+        scoring, scoring_name = regression_scorer(y_train), 'neg_rmse'
         estimator = Lasso(max_iter=5000, random_state=random_state)
         param_distributions = {'alpha': loguniform(1e-4, 1e1)}
 
@@ -556,7 +649,7 @@ def l1_svm(
         estimator, param_distributions, X_train, y_train, X_val, y_val,
         resource='n_samples', eta=eta, random_state=random_state, scoring=scoring)
     coef = np.atleast_2d(clf.coef_)
-    print(f'{name} best params:', best_params, f'val {scoring}:', best_score,
+    print(f'{name} best params:', best_params, f'val {scoring_name}:', best_score,
           'nonzero features:', int(np.count_nonzero(coef)), '/', coef.shape[1])
 
     metadata_test = metadata[metadata['train_val_test']=='test'].reset_index(drop=True)

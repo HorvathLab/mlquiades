@@ -289,12 +289,14 @@ def select_features(
     
     return X_train_, X_val_, X_test
 
-def scale_and_transform(X_train_, X_val_, X_test):
+def scale_and_transform(X_train_, X_val_, X_test, min_samples=10):
     '''
     Scales and normalizes the training,
     validation and testing datasets.
     '''
-    
+    keep = (X_train_ > 0).sum(axis=0) >= min_samples
+    X_train_, X_val_, X_test = X_train_.loc[:, keep], X_val_.loc[:, keep], X_test.loc[:, keep]
+
     scaler = StandardScaler()
     X_train_ = scaler.fit_transform(X_train_)
     X_val_ = scaler.transform(X_val_)
