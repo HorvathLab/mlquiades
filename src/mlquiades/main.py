@@ -269,17 +269,17 @@ def main():
     srrs['cell_line'] = norm_cell_line(srrs['cell_line'])
     dict_srrs = dict(zip(srrs['sample'], srrs['cell_line']))
 
-    # df3 = prep_snv(read_wide_table(data_dir + 'snvs_palbociclib_directtargetonly.csv'), 'var', dict_srrs)
+    df3 = prep_snv(read_wide_table(data_dir + 'snvs_palbociclib_directtargetonly.csv'), 'var', dict_srrs)
     # df4 = prep_snv(read_wide_table(data_dir + 'snv_ref_counts_small_celllines.csv'), 'ref', dict_srrs)
 
     df = df.merge(df2, how='inner', on=['cell line', 'ln_ic50', 'auc', 'max_conc', 'label', 'tissue', 'her_neg_hr_pos'])
     df['cell line'] = norm_cell_line(df['cell line']) 
-    # n_snv = int(df['cell line'].isin(set(df3['cell line'])).sum())
+    n_snv = int(df['cell line'].isin(set(df3['cell line'])).sum())
     df = df.reset_index(drop=True)
     # same as a left merge on 'cell line' (cell lines are unique in the SNV
     # tables), but one reindex instead of pandas copying 1.4M columns.
     # Cell lines with no SNV data get 0, matching the empty-cell fill.
-    # df = left_join_wide(df, df3)
+    df = left_join_wide(df, df3)
     # df = left_join_wide(df, df4)
     del df2 #, df3 #, df4
     gc.collect()
